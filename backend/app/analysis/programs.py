@@ -43,6 +43,10 @@ def _supp(doc, app, ref):
                 else:
                     status = "MISMATCH"
                     score = check["score"]
+            elif check["status"] == "REVIEW":
+                status = "REVIEW"
+                if score is None and check.get("score") is not None:
+                    score = check["score"]
         if (
             "alamat fasilitas" in field_name.lower()
             and status == "REVIEW"
@@ -59,6 +63,12 @@ def _supp(doc, app, ref):
         # Paparan / kebocoran: only show fields that are actually evidenced in the document
         # (omit empty/dash Nama Fasilitas, Alamat Fasilitas, Alat N, and Pengesahan rows).
         if doc["category"] in ("paparan", "kebocoran") and _absent_value(x.get("observed")):
+            continue
+        if (
+            doc["category"] == "paparan"
+            and field_name.lower() in ("nama fasilitas", "alamat fasilitas")
+            and status != "MATCH"
+        ):
             continue
         display_field = x.get("field")
         expected = x.get("expected")

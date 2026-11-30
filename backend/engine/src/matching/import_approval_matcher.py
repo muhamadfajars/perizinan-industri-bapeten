@@ -87,8 +87,8 @@ def compare_field(field, expected, actual):
     score = round(float(fuzz.ratio(a, b)), 2)
     if field in {"tipe_unit", "tipe_tabung"}:
         # Exact model designation. An extra trailing X is a different model.
-        # Only a proven OCR O/0 or I/1 confusion is eligible for REVIEW.
-        trans = str.maketrans({"o": "0", "i": "1", "l": "1"})
+        # Only a proven OCR O/0, I/1, S/5, Z/2, or B/8 confusion is eligible for REVIEW.
+        trans = str.maketrans({"o": "0", "i": "1", "l": "1", "s": "5", "z": "2", "b": "8"})
         ambiguity = len(a) == len(b) and a.translate(trans) == b.translate(trans)
         status = "REVIEW" if ambiguity else "MISMATCH"
         reason = (

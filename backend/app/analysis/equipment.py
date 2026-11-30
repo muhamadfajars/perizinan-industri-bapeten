@@ -54,6 +54,12 @@ def _functional(doc, app, ref):
     rows, llm_warn = enrich_functional_rows(doc, app, path, rows)
     if llm_warn:
         doc["_uncacheable"] = True
+    rows = [
+        r
+        for r in rows
+        if r.get("field") not in ("Nama Fasilitas", "Alamat Fasilitas")
+        or r.get("status") == "MATCH"
+    ]
     if not rows:
         rows.append(
             _row(

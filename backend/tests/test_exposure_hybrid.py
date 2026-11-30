@@ -471,7 +471,7 @@ class ExposureHybridTests(unittest.TestCase):
                 patch("app.exposure_hybrid.enrich_exposure_rows", return_value=(supp_raw, False)),
             ):
                 supp_rows = programs._supp(
-                    {"id": "doc-addr-4", "category": "paparan", "filename": pdf_path.name},
+                    {"id": "doc-addr-4", "category": "kebocoran", "filename": pdf_path.name},
                     app,
                     {},
                 )
@@ -608,6 +608,132 @@ class ExposureHybridTests(unittest.TestCase):
                 by_c["Lembar Pengesahan"].get("detail"),
                 {"type": "exposure", "group": "Pengesahan", "pages": [1]},
             )
+
+    def test_paparan_and_fungsi_show_facility_and_address_only_when_match(self):
+        from app.analysis import equipment, programs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "match_only.pdf"
+            _make_pdf(pdf_path, ["Laporan Pengujian", "PT ALP Petro Industry"])
+            app = {
+                "general": {"instansi": "PT ALP Petro Industry", "alamat_proyek": "Jl. Raya Kebonsari"},
+                "equipment": [{"merk_unit": "Rigaku", "tipe_unit": "NEX QC", "nomor_seri_unit": "123"}],
+            }
+
+            paparan_raw = {
+                "rows": [
+                    {
+                        "field": "Nama Fasilitas",
+                        "expected": "PT ALP Petro Industry",
+                        "observed": "PT ALP Petro Industry",
+                        "status": "MATCH",
+                        "score": 100.0,
+                        "evidence": [{"page": 1, "quote": "PT ALP Petro Industry"}],
+                    },
+                    {
+                        "field": "Alamat Fasilitas",
+                        "expected": "Jl. Raya Kebonsari",
+                        "observed": "Jl. Lain",
+                        "status": "REVIEW",
+                        "score": 40.0,
+                        "evidence": [{"page": 1, "quote": "Jl. Lain"}],
+                    },
+                    {
+                        "field": "Alat 1: Merek unit",
+                        "expected": "Rigaku",
+                        "observed": "Rigaku",
+                        "status": "MATCH",
+                        "score": 100.0,
+                        "evidence": [{"page": 1, "quote": "Rigaku"}],
+                    },
+                ]
+            }
+            with (
+                patch("app.storage.file_path", return_value=pdf_path),
+                patch("src.extraction.supplementary_matching.analyze", return_value=paparan_raw),
+                patch("app.exposure_hybrid.enrich_exposure_rows", return_value=(paparan_raw, False)),
+            ):
+                p_rows = programs._supp({"id": "doc-p", "category": "paparan", "filename": pdf_path.name}, app, {})
+            p_fields = {r["field"] for r in p_rows}
+            self.assertIn("Nama Fasilitas", p_fields)
+            self.assertNotIn("Alamat Fasilitas", p_fields)
+            self.assertIn("Alat 1: Merek unit", p_fields)
+
+            fungsi_matched = {
+                "selected_equipment_index": 0,
+                "fields": {
+                    "nama_rs": {
+                        "expected": "PT ALP Petro Industry",
+                        "actual": "PT Lain",
+                        "status": "MISMATCH",
+                        "score": 20.0,
+                        "page": 1,
+                        "evidence": "PT Lain",
+                    },
+                    "alamat": {
+                        "expected": "Jl. Raya Kebonsari",
+                        "actual": "Jl. Raya Kebonsari",
+                        "status": "MATCH",
+                        "score": 100.0,
+                        "page": 1,
+                        "evidence": "Jl. Raya Kebonsari",
+                    },
+                    "merk_unit": {
+                        "expected": "Rigaku",
+                        "actual": "Rigaku",
+                        "status": "MATCH",
+                        "score": 100.0,
+                        "page": 1,
+                        "evidence": "Rigaku",
+                    },
+                },
+            }
+            with (
+                patch("app.storage.file_path", return_value=pdf_path),
+                patch("src.extraction.functional_test.parse_functional_test", return_value={}),
+                patch("src.matching.functional_test_matcher.match_functional_test", return_value=fungsi_matched),
+                patch("app.exposure_hybrid.enrich_functional_rows", side_effect=lambda d, a, p, rows: (rows, False)),
+            ):
+                f_rows = equipment._functional({"id": "doc-f", "category": "fungsi", "filename": pdf_path.name}, app, {})
+            f_fields = {r["field"] for r in f_rows}
+            self.assertNotIn("Nama Fasilitas", f_fields)
+            self.assertIn("Alamat Fasilitas", f_fields)
+            self.assertIn("Alat 1: Merek Unit", f_fields)
+
+    def test_model_ocr_homoglyph_is_review_while_different_suffix_is_mismatch(self):
+        from app.analysis import programs
+        from src.matching.import_approval_matcher import compare_field
+
+        homoglyph = compare_field("tipe_unit", "TrueX G5", "TrueX GS")
+        self.assertEqual(homoglyph["status"], "REVIEW")
+
+        suffix_diff = compare_field("tipe_unit", "E7894", "E7894X")
+        self.assertEqual(suffix_diff["status"], "MISMATCH")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "paparan_homoglyph.pdf"
+            _make_pdf(pdf_path, ["Laporan Pengukuran Paparan", "TrueX GS"])
+            supp_raw = {
+                "rows": [
+                    {
+                        "field": "Alat 1: Tipe unit",
+                        "expected": "TrueX G5",
+                        "observed": "TrueX GS",
+                        "status": "REVIEW",
+                        "score": None,
+                        "evidence": [{"page": 1, "quote": "TrueX GS"}],
+                    }
+                ]
+            }
+            with (
+                patch("app.storage.file_path", return_value=pdf_path),
+                patch("src.extraction.supplementary_matching.analyze", return_value=supp_raw),
+                patch("app.exposure_hybrid.enrich_exposure_rows", return_value=(supp_raw, False)),
+            ):
+                rows = programs._supp({"id": "doc-homoglyph", "category": "paparan", "filename": pdf_path.name}, {}, {})
+            self.assertEqual(rows[0]["status"], "REVIEW")
+            self.assertIsNotNone(rows[0]["score"])
+            self.assertGreater(rows[0]["score"], 80.0)
 
 
 if __name__ == "__main__":
