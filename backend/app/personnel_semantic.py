@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .protection import llm
 from .protection.evidence import compact
-from .protection.identity import person_key, person_similarity
+from .protection.identity import is_initial_name_match, person_key, person_similarity
 from .protection.service import make_row
 
 INSTRUCTION = """Baca dokumen personel yang diberi nomor baris L1, L2, dst.
@@ -303,7 +303,7 @@ def recover(pages):
     if len(batches) > 2:
         warnings.append("Konteks personel melebihi dua permintaan LLM; cakupan belum lengkap.")
     if not batches:
-        return [], ["Teks belum terbaca; LLM tidak dapat memverifikasi pemilik dokumen."]
+        return [], ["Teks belum terbaca; pemilik dokumen perlu diperiksa secara visual."]
     for batch in batches[:2]:
         try:
             numbered = [
@@ -422,6 +422,87 @@ def assigned_holder(pages):
     return found
 
 
+def _unique_candidate_person(owner_name, personnel):
+    candidates = [p for p in (personnel or []) if p.get("nama") or p.get("name")]
+    ranked = sorted(
+        ((person_similarity(owner_name, p.get("nama") or p.get("name")), p) for p in candidates),
+        key=lambda item: item[0],
+        reverse=True,
+    )
+    if ranked and ranked[0][0] >= 0.88 and (
+        len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= 0.08
+    ):
+        return ranked[0][1], False
+    initial_hits = [
+        p for p in candidates if is_initial_name_match(owner_name, p.get("nama") or p.get("name"))
+    ]
+    if len(initial_hits) == 1:
+        return initial_hits[0], True
+    return None, False
+
+
+def _multi_worker_dose_rows(parsed, rows, application, doc, records, holders):
+    """Validate every Form worker listed in a collective DOSE table without flagging it as bundled."""
+    dtype = parsed.get("document_type")
+    personnel = application.get("personnel", [])
+    grouped = {}
+    for holder_key, holder_name in holders.items():
+        matched_person, via_initial = _unique_candidate_person(holder_name, personnel)
+        if not matched_person:
+            continue
+        expected_name = matched_person.get("nama") or matched_person.get("name") or ""
+        if not expected_name:
+            continue
+        pid = person_key(expected_name)
+        evidence = [
+            r for r in records if r["kind"] == "holder" and person_key(r["person"]) == holder_key
+        ]
+        bucket = grouped.setdefault(
+            pid, {"expected_name": expected_name, "evidence": [], "via_initial": True}
+        )
+        bucket["evidence"].extend(evidence)
+        if not via_initial:
+            bucket["via_initial"] = False
+    if not grouped:
+        return None
+    name_rows = []
+    for pid, entry in grouped.items():
+        expected_name = entry["expected_name"]
+        evidence = entry["evidence"]
+        values = list(dict.fromkeys(r["value"] for r in evidence))
+        row = make_row(
+            doc["id"],
+            "Nama",
+            expected_name,
+            " / ".join(values),
+            evidence,
+            kind="text",
+            required=True,
+            conflict=len(values) > 1,
+        )
+        row["detail"].update(
+            type="personnel",
+            source_label=doc.get("subtype") or dtype,
+            source_filename=doc["filename"],
+            method="llm",
+            ownership_verified=True,
+            person_id=pid,
+            person_name=expected_name,
+        )
+        if entry["via_initial"]:
+            row.update(
+                status="REVIEW",
+                note="Nama pada dokumen menggunakan singkatan inisial; periksa kesesuaiannya dengan data formulir.",
+            )
+        elif len({person_key(v) for v in values}) == 1:
+            row.update(
+                status="MATCH",
+                note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
+            )
+        name_rows.append(row)
+    return name_rows + [r for r in rows if r["field"] != "Nama"]
+
+
 def enrich(parsed, rows, application, doc, *, today=None):
     """Rules provide candidates; LLM verifies semantic ownership before automatic matching.
 
@@ -431,7 +512,8 @@ def enrich(parsed, rows, application, doc, *, today=None):
     from src.extraction.personnel_document import find_all_dates
     from .personnel_policy import PERMIT_TYPES
 
-    if parsed.get("document_type") == "DOSE":
+    dtype = parsed.get("document_type")
+    if dtype == "DOSE":
         rows = [r for r in rows if r["field"] != "Profesi / Keahlian"]
 
     pages = [
@@ -448,16 +530,23 @@ def enrich(parsed, rows, application, doc, *, today=None):
         fallback = assigned_holder(pages)
         if fallback:
             records.extend(fallback)
-            warnings.append('Nama penerima terbaca pada blok penugasan; verifikasi LLM belum tuntas.')
+            warnings.append('Nama penerima terbaca pada blok penugasan; perlu pemeriksaan ulang.')
     holders = {person_key(r["person"]): r["person"] for r in records if r["kind"] == "holder"}
-    # Multiple owners/documents require splitting; never attach a global role/expiry to one person.
+    # Multiple owners/documents require splitting; DOSE tables legitimately list multiple workers.
     if len(holders) == 0:
         warnings.append(
             "Nama pemilik dokumen belum dapat dipastikan secara otomatis; silakan periksa dokumen sumber."
         )
-    elif len(holders) > 1:
+    elif len(holders) > 1 and dtype != "DOSE":
         warnings.append(
             "Terdeteksi lebih dari satu nama pemilik pada dokumen; silakan periksa atau pisahkan bila merupakan dokumen gabungan."
+        )
+    if dtype == "DOSE" and len(holders) > 1 and not warnings:
+        multi_rows = _multi_worker_dose_rows(parsed, rows, application, doc, records, holders)
+        if multi_rows is not None:
+            return multi_rows
+        warnings.append(
+            "Nama pekerja pada dokumen evaluasi dosis belum cocok dengan petugas pada formulir."
         )
     if warnings:
         doc["_uncacheable"] = True
@@ -465,21 +554,17 @@ def enrich(parsed, rows, application, doc, *, today=None):
         linked_person = None
         if len(holders) == 1:
             candidate_name = next(iter(holders.values()))
-            ranked = sorted(
-                (
-                    (person_similarity(candidate_name, p.get("nama") or p.get("name")), p)
-                    for p in application.get("personnel", [])
-                    if p.get("nama") or p.get("name")
-                ),
-                key=lambda item: item[0],
-                reverse=True,
+            linked_person, _ = _unique_candidate_person(
+                candidate_name, application.get("personnel", [])
             )
-            if ranked and ranked[0][0] >= 0.88 and (
-                len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= 0.08
-            ):
-                linked_person = ranked[0][1]
         for row in rows:
-            if row["field"] in ("Nama", "Profesi / Keahlian", "Masa Berlaku", "Periode Pemakaian"):
+            if row["field"] in (
+                "Nama",
+                "Profesi / Keahlian",
+                "Informasi Pelatihan",
+                "Masa Berlaku",
+                "Periode Pemakaian",
+            ):
                 if row["field"] == "Nama" or row["status"] == "MATCH" or (
                     row["field"] == "Masa Berlaku" and row.get("detail", {}).get("pages")
                 ):
@@ -515,24 +600,10 @@ def enrich(parsed, rows, application, doc, *, today=None):
         layout_role = permit_role_evidence(pages, owner_name)
         if layout_role:
             records.append(layout_role)
-    ranked_people = sorted(
-        (
-            (person_similarity(owner_name, p.get("nama") or p.get("name")), p)
-            for p in application.get("personnel", [])
-            if p.get("nama") or p.get("name")
-        ),
-        key=lambda item: item[0],
-        reverse=True,
+    matched_person, via_initial = _unique_candidate_person(
+        owner_name, application.get("personnel", [])
     )
-    # Accept minor OCR/title variation only when the best form candidate is strong and unique.
-    best_score = ranked_people[0][0] if ranked_people else 0
-    runner_up = ranked_people[1][0] if len(ranked_people) > 1 else 0
-    people = (
-        [ranked_people[0][1]]
-        if best_score >= 0.88 and (len(ranked_people) == 1 or best_score - runner_up >= 0.08)
-        else []
-    )
-    person = people[0] if len(people) == 1 else {}
+    person = matched_person or {}
     expected_name = person.get("nama") or person.get("name") or ""
     expected_role = next(
         (
@@ -542,13 +613,18 @@ def enrich(parsed, rows, application, doc, *, today=None):
         ),
         "",
     )
-    result = [r for r in rows if r["field"] not in ("Nama", "Profesi / Keahlian", "Masa Berlaku")]
+    result = [
+        r
+        for r in rows
+        if r["field"] not in ("Nama", "Profesi / Keahlian", "Informasi Pelatihan", "Masa Berlaku")
+    ]
     today = today or datetime.now(ZoneInfo("Asia/Jakarta")).date()
     dtype = parsed.get("document_type")
     is_training = dtype == "TRAINING" or doc.get("subtype") == "Sertifikat Pelatihan"
+    role_field = "Informasi Pelatihan" if is_training else "Profesi / Keahlian"
     for field, kind, expected in (
         ("Nama", "holder", expected_name),
-        ("Profesi / Keahlian", "role", expected_role),
+        (role_field, "role", expected_role),
         ("Masa Berlaku", "expiry", ""),
     ):
         evidence = [
@@ -586,10 +662,16 @@ def enrich(parsed, rows, application, doc, *, today=None):
                 note="Nama pemilik terbaca, tetapi belum cocok unik dengan petugas formulir.",
             )
         elif kind == "holder" and person and len({person_key(v) for v in values}) == 1:
-            row.update(
-                status="MATCH",
-                note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
-            )
+            if via_initial:
+                row.update(
+                    status="REVIEW",
+                    note="Nama pada dokumen menggunakan singkatan inisial; periksa kesesuaiannya dengan data formulir.",
+                )
+            else:
+                row.update(
+                    status="MATCH",
+                    note="Nama pemilik sesuai setelah normalisasi gelar dan tanda baca; bukti sumber terverifikasi.",
+                )
         if kind != "holder" and not evidence:
             row.update(
                 status="REVIEW" if dtype in PERMIT_TYPES else "INFO",
@@ -605,7 +687,7 @@ def enrich(parsed, rows, application, doc, *, today=None):
             row.update(
                 status="INFO",
                 score=None,
-                note="Informasi pelatihan/keahlian pada Sertifikat Pelatihan ditampilkan sebagai informasi dokumen.",
+                note="Informasi pelatihan pada Sertifikat Pelatihan ditampilkan sebagai informasi dokumen.",
             )
         if kind == "expiry" and evidence:
             dates = {d["date"] for value in values for d in find_all_dates(value)}
@@ -632,8 +714,11 @@ def enrich(parsed, rows, application, doc, *, today=None):
                     note=f"Tanggal akhir {'telah' if end < today else 'belum'} terlewati pada {today.isoformat()}.",
                 )
         result.append(row)
-    if person and next(r for r in result if r["field"] == "Nama")["status"] == "MATCH":
+    if person and (
+        via_initial or next(r for r in result if r["field"] == "Nama")["status"] == "MATCH"
+    ):
+        pid = person_key(expected_name) if via_initial else owner_key
         for row in result:
-            row["detail"].update(person_id=owner_key, person_name=expected_name)
-    order = {"Nama": 0, "Profesi / Keahlian": 1, "Masa Berlaku": 2}
+            row["detail"].update(person_id=pid, person_name=expected_name)
+    order = {"Nama": 0, "Profesi / Keahlian": 1, "Informasi Pelatihan": 1, "Masa Berlaku": 2}
     return sorted(result, key=lambda r: order.get(r["field"], 3))

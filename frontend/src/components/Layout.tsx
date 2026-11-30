@@ -76,7 +76,7 @@ export function Sidebar({
           <div className="sidebar-copyright">
             © 2026 BAPETEN · Asisten Evaluasi Perizinan
             <br />
-            Analisis Menggunakan SRP
+            Bidang Industri
           </div>
         </div>
       </aside>

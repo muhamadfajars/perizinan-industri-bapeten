@@ -223,6 +223,61 @@ class PersonnelOcrRetryTests(unittest.TestCase):
                     self.assertTrue(acquired)
                     self.assertTrue((Path(tmpdir) / "locks" / "vision-llm.lock").is_file())
 
+    def test_diacritic_ocr_misread_is_not_confident_and_triggers_vlm_fallback(self):
+        img = _blank_page()
+        cv2.putText(img, "Muhammad Zulkifli", (240, 230), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, 1.3, (20, 20, 20), 2)
+        records = [
+            {"text": "DIBERIKAN KEPADA :", "box": [220, 140, 580, 175], "confidence": 0.99},
+            {"text": "amma\u1e33 Zu\u1e33", "box": [240, 200, 560, 250], "confidence": 0.91},
+            {"text": "TELAH MENGIKUTI", "box": [220, 275, 580, 310], "confidence": 0.99},
+        ]
+        with (
+            patch("pytesseract.image_to_string", return_value="amma\u1e33 Zu\u1e33"),
+            patch("app.protection.llm.transcribe_image_text", return_value="Muhammad Zulkifli") as vlm_mock,
+        ):
+            updated, unreadable = retry_recipient(img, records)
+        self.assertFalse(unreadable)
+        vlm_mock.assert_called_once()
+        self.assertEqual([r["text"] for r in updated], ["DIBERIKAN KEPADA :", "Muhammad Zulkifli", "TELAH MENGIKUTI"])
+
+    def test_low_confidence_tesseract_repeat_falls_through_to_vlm(self):
+        img = _blank_page()
+        cv2.putText(img, "Muhammad Zulkifli", (140, 235), cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, 1.4, (20, 20, 20), 2)
+        records = [
+            {"text": "DIBERIKAN KEPADA :", "box": [300, 140, 500, 175], "confidence": 0.80},
+            {"text": "Mubammad Zulkifli", "box": [150, 200, 650, 250], "confidence": 0.64},
+            {"text": "TELAH MENGIKUTI", "box": [300, 275, 500, 310], "confidence": 0.80},
+        ]
+        with (
+            patch("pytesseract.image_to_string", return_value="Mubammad Zulkifli"),
+            patch("app.protection.llm.transcribe_image_text", return_value="Muhammad Zulkifli") as vlm_mock,
+        ):
+            updated, unreadable = retry_recipient(img, records)
+        self.assertFalse(unreadable)
+        vlm_mock.assert_called_once()
+        self.assertEqual([r["text"] for r in updated], ["DIBERIKAN KEPADA :", "Muhammad Zulkifli", "TELAH MENGIKUTI"])
+
+    def test_dose_report_with_garbled_shaded_period_uses_vlm_retry(self):
+        from app.personnel_period import usage_periods
+
+        img = _blank_page(h=700, w=1000)
+        cv2.putText(img, "Periode pemakaian : Oktober - Desember 2026", (80, 215), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (20, 20, 20), 2)
+        records = [
+            {"text": "LAPORAN HASIL UJI ZERO CHECK", "box": [220, 60, 760, 90], "confidence": 0.96},
+            {"text": "Nama Pekerja Radiasi", "box": [200, 150, 480, 180], "confidence": 0.95},
+            {"text": "makaian", "box": [90, 195, 190, 225], "confidence": 0.60},
+            {"text": "Okite ber - D", "box": [240, 195, 420, 225], "confidence": 0.55},
+        ]
+        with patch(
+            "app.protection.llm.transcribe_image_text",
+            return_value="Periode pemakaian : Oktober - Desember 2026",
+        ) as vlm_mock:
+            updated, unreadable = retry_recipient(img, records)
+        self.assertFalse(unreadable)
+        vlm_mock.assert_called_once()
+        periods = usage_periods([{"page": 1, "ocr": updated, "native_text": ""}])
+        self.assertEqual([p["value"] for p in periods], ["Oktober - Desember 2026"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -174,7 +174,7 @@ class SpecificationHybridTests(unittest.TestCase):
         self.assertNotIn("Alat 1: Merek Unit", by_field)  # HallucinatedBrand rejected by grounding
         self.assertEqual(by_field["Alat 1: Tipe Unit"]["observed"], "DRX-Plus")
         self.assertEqual(by_field["Alat 1: Tipe Unit"]["status"], "MISMATCH")
-        self.assertIn("terbaca Qwen", by_field["Alat 1: Tipe Unit"]["note"])
+        self.assertIn("terbaca otomatis", by_field["Alat 1: Tipe Unit"]["note"])
         self.assertEqual(by_field["Alat 1: Tipe Tabung"]["observed"], "XT-200")
         self.assertEqual(by_field["Alat 1: Tipe Tabung"]["status"], "MISMATCH")
 

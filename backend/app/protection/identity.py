@@ -132,19 +132,44 @@ def ranked_identity_pages(pages, missing, *, toc_fn):
     return [item[2] for item in scored]
 
 
-def person_key(value):
-    # Remove only known titles at the edges; preserve initials and all name tokens.
+def _strip_name_titles(value):
     value = str(value or "").strip()
     value = re.sub(r"^(?:(?:prof|dr|drs|dra|ir|h|hj)\.?\s+)+", "", value, flags=re.I)
-    value = re.sub(
+    return re.sub(
         r",?\s+(?:(?:S|M|D)\.?\s*(?:T|Si|Kom|Pd|Sc|Kes|H|E)\.?|Ph\.?D\.?)\s*$",
         "",
         value,
         flags=re.I,
     )
-    return re.sub(r"[^a-z0-9]", "", value.lower())
+
+
+def person_key(value):
+    # Remove only known titles at the edges; preserve initials and all name tokens.
+    return re.sub(r"[^a-z0-9]", "", _strip_name_titles(value).lower())
 
 
 def person_similarity(left, right):
     a, b = person_key(left), person_key(right)
     return SequenceMatcher(None, a, b).ratio() if a and b else 0
+
+
+def is_initial_name_match(left, right):
+    """Match names where one side abbreviates a token to a single-letter initial (e.g. 'Fani Priyo K.')."""
+    t_left = re.findall(r"[a-z]+", _strip_name_titles(left).lower())
+    t_right = re.findall(r"[a-z]+", _strip_name_titles(right).lower())
+    if len(t_left) < 2 or len(t_left) != len(t_right):
+        return False
+    has_initial = False
+    has_full_word = False
+    for a, b in zip(t_left, t_right):
+        if len(a) == 1 or len(b) == 1:
+            if a[0] != b[0]:
+                return False
+            if len(a) != len(b):
+                has_initial = True
+        else:
+            if SequenceMatcher(None, a, b).ratio() < 0.90:
+                return False
+            if len(a) >= 3 and len(b) >= 3:
+                has_full_word = True
+    return has_initial and has_full_word

@@ -3,7 +3,7 @@ import type { CategoryId, MatchRow, MatchSection } from '../types/models';
 export function isPersonnelInformation(row: MatchRow): boolean {
   return (
     row.field !== 'Nama' &&
-    (['Masa Berlaku', 'Pengesahan', 'Jenis Dokumen'].includes(row.field) ||
+    (['Masa Berlaku', 'Pengesahan', 'Jenis Dokumen', 'Informasi Pelatihan'].includes(row.field) ||
       !row.expected?.trim() ||
       ['—', '-'].includes(row.expected.trim()) ||
       row.status === 'INFO')

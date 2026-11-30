@@ -643,9 +643,9 @@ class PersonnelSemanticTests(unittest.TestCase):
         with patch("app.personnel_semantic.llm.request_records", return_value=[record]):
             by_field = {r["field"]: r for r in enrich(train_parsed, [], app, train_doc)}
         self.assertEqual(by_field["Nama"]["status"], "MATCH")
-        self.assertEqual(by_field["Profesi / Keahlian"]["status"], "INFO")
-        self.assertIsNone(by_field["Profesi / Keahlian"]["score"])
-        self.assertEqual(by_field["Profesi / Keahlian"]["expected"], "—")
+        self.assertEqual(by_field["Informasi Pelatihan"]["status"], "INFO")
+        self.assertIsNone(by_field["Informasi Pelatihan"]["score"])
+        self.assertEqual(by_field["Informasi Pelatihan"]["expected"], "—")
 
         # Also check deterministic conditional_rows directly for TRAINING.
         policy_rows = {
@@ -663,9 +663,9 @@ class PersonnelSemanticTests(unittest.TestCase):
                 train_doc,
             )
         }
-        self.assertEqual(policy_rows["Profesi / Keahlian"]["status"], "INFO")
-        self.assertEqual(policy_rows["Profesi / Keahlian"]["expected"], "—")
-        self.assertIsNone(policy_rows["Profesi / Keahlian"]["score"])
+        self.assertEqual(policy_rows["Informasi Pelatihan"]["status"], "INFO")
+        self.assertEqual(policy_rows["Informasi Pelatihan"]["expected"], "—")
+        self.assertIsNone(policy_rows["Informasi Pelatihan"]["score"])
 
         # Non-training documents (e.g. ASSIGNMENT) still mark "Calon PPR" as REVIEW.
         assign_text = "SURAT PENUGASAN\nDengan ini menugaskan kepada:\nNama: Juviandy\nSebagai Calon PPR Analisis"
@@ -691,3 +691,116 @@ class PersonnelSemanticTests(unittest.TestCase):
         with patch("app.personnel_semantic.llm.request_records", return_value=[assign_record]):
             assign_fields = {r["field"]: r for r in enrich(assign_parsed, [], app, assign_doc)}
         self.assertEqual(assign_fields["Profesi / Keahlian"]["status"], "REVIEW")
+
+    def test_initial_abbreviated_name_links_unique_form_person_as_review(self):
+        text = "CERTIFICATE\nTHIS IS TO CERTIFY THAT :\nFani Priyo K.\nHas Participated a Training Rigaku EDXRF NEX QC+"
+        parsed = {
+            "document_type": "TRAINING",
+            "text": text,
+            "pages": [{"page": 1, "text": text, "native_text": text, "ocr": []}],
+        }
+        app = {
+            "personnel": [
+                {"nama": "Fani Priyo Kurniawan", "keahlian": "Operator"},
+                {"nama": "Muhammad Zulkifli", "keahlian": "PPR"},
+            ]
+        }
+        doc = {
+            "id": "doc_init",
+            "filename": "Fani Priyo K.png",
+            "category": "personel",
+            "subtype": "Sertifikat Pelatihan",
+        }
+        record = {
+            "page": 1,
+            "person": "Fani Priyo K.",
+            "role": "Has Participated a Training Rigaku EDXRF NEX QC+",
+            "expiry": "",
+            "start_line": 2,
+            "end_line": 4,
+        }
+        with patch("app.personnel_semantic.llm.request_records", return_value=[record]):
+            rows = enrich(parsed, [], app, doc)
+        by_field = {r["field"]: r for r in rows}
+        self.assertEqual(by_field["Nama"]["expected"], "Fani Priyo Kurniawan")
+        self.assertEqual(by_field["Nama"]["observed"], "Fani Priyo K.")
+        self.assertEqual(by_field["Nama"]["status"], "REVIEW")
+        self.assertEqual(by_field["Nama"]["detail"]["person_name"], "Fani Priyo Kurniawan")
+
+    def test_multi_worker_dose_report_validates_all_form_workers_without_bundle_warning(self):
+        from app.personnel_policy import conditional_rows
+
+        p1 = "\n".join(
+            [
+                "LAPORAN HASIL UJI ZERO CHECK",
+                "Periode pemakaian : Oktober - Desember 2026",
+                "Divisi : -",
+                "Nama Pekerja Radiasi",
+                "001 Muhammad Zulkifli",
+                "002 Adi Prasetyo",
+                "003 Fani Priyo Kurniawan",
+                "004 Tamu Luar",
+            ]
+        )
+        p2 = "\n".join(
+            [
+                "LAPORAN HASIL UJI ZERO CHECK",
+                "Periode pemakaian : Januari - Maret 2027",
+                "Divisi : -",
+                "Nama Pekerja Radiasi",
+                "001 Muhammad Zulkifli",
+                "002 Adi Prasetyo",
+                "003 Fani Priyo Kurniawan",
+            ]
+        )
+        parsed = {
+            "document_type": "DOSE",
+            "text": p1 + "\n" + p2,
+            "pages": [
+                {"page": 1, "native_text": p1, "ocr": []},
+                {"page": 2, "native_text": p2, "ocr": []},
+            ],
+        }
+        app = {
+            "personnel": [
+                {"nama": "Muhammad Zulkifli", "keahlian": "PPR"},
+                {"nama": "Adi Prasetyo", "keahlian": "PPR"},
+                {"nama": "Fani Priyo Kurniawan", "keahlian": "Operator"},
+            ]
+        }
+        doc = {
+            "id": "doc_zc",
+            "filename": "HASIL ZC.pdf",
+            "category": "personel",
+            "subtype": "Evaluasi Dosis / Zero Check",
+        }
+        records = [
+            {"page": 1, "person": "Muhammad Zulkifli", "role": "", "expiry": "", "start_line": 4, "end_line": 5},
+            {"page": 1, "person": "Adi Prasetyo", "role": "", "expiry": "", "start_line": 4, "end_line": 6},
+            {"page": 1, "person": "Fani Priyo Kurniawan", "role": "", "expiry": "", "start_line": 4, "end_line": 7},
+            {"page": 1, "person": "Tamu Luar", "role": "", "expiry": "", "start_line": 4, "end_line": 8},
+            {"page": 2, "person": "Muhammad Zulkifli", "role": "", "expiry": "", "start_line": 4, "end_line": 5},
+            {"page": 2, "person": "Adi Prasetyo", "role": "", "expiry": "", "start_line": 4, "end_line": 6},
+            {"page": 2, "person": "Fani Priyo Kurniawan", "role": "", "expiry": "", "start_line": 4, "end_line": 7},
+        ]
+        with patch("app.personnel_semantic.llm.request_records", return_value=records):
+            base_rows = conditional_rows(parsed, [], app, doc)
+            result = enrich(parsed, base_rows, app, doc)
+
+        name_rows = [r for r in result if r["field"] == "Nama"]
+        self.assertEqual(len(name_rows), 3)
+        self.assertEqual(
+            [(r["expected"], r["status"], r["detail"].get("person_name")) for r in name_rows],
+            [
+                ("Muhammad Zulkifli", "MATCH", "Muhammad Zulkifli"),
+                ("Adi Prasetyo", "MATCH", "Adi Prasetyo"),
+                ("Fani Priyo Kurniawan", "MATCH", "Fani Priyo Kurniawan"),
+            ],
+        )
+        period = next(r for r in result if r["field"] == "Periode Pemakaian")
+        self.assertEqual(period["status"], "INFO")
+        self.assertIn("Oktober - Desember 2026", period["observed"])
+        self.assertIn("Januari - Maret 2027", period["observed"])
+        self.assertFalse(period.get("detail", {}).get("review_required"))
+        for r in result:
+            self.assertNotIn("dokumen gabungan", (r.get("note") or "").lower())

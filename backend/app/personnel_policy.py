@@ -140,8 +140,9 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
             parsed.get("document_type") == "TRAINING"
             or doc.get("subtype") == "Sertifikat Pelatihan"
         )
+        role_field = "Informasi Pelatihan" if is_training else "Profesi / Keahlian"
         result = add(
-            "Profesi / Keahlian",
+            role_field,
             "" if (is_training and evidence) else expected_role,
             role,
             evidence,
@@ -164,7 +165,7 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
             result.update(
                 status="INFO",
                 score=None,
-                note="Informasi pelatihan/keahlian pada Sertifikat Pelatihan ditampilkan sebagai informasi dokumen.",
+                note="Informasi pelatihan pada Sertifikat Pelatihan ditampilkan sebagai informasi dokumen.",
             )
 
     # Only a labelled validity statement is eligible. Issue dates and monitoring
@@ -246,16 +247,15 @@ def conditional_rows(parsed, original, application, doc, *, today=None):
                 ):
                     evidence.append({"page": p["page"], "quote": compact(line)})
                     break
-        add(
-            "Pengesahan",
-            "",
-            "Halaman kandidat pengesahan ditemukan"
-            if evidence
-            else "Belum ditemukan dalam teks terbaca",
-            evidence,
-            "Periksa keberadaan tanda tangan pada dokumen sumber.",
-            images=True,
-        )
+        if evidence:
+            add(
+                "Pengesahan",
+                "",
+                "Halaman kandidat pengesahan ditemukan",
+                evidence,
+                "Periksa keberadaan tanda tangan pada dokumen sumber.",
+                images=True,
+            )
     if owner:
         for row in rows:
             row["detail"].update(

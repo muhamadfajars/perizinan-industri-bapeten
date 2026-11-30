@@ -276,7 +276,11 @@ def request_records(schema, task, pages, instructions, *, output_limit=2300):
 
 
 def transcribe_image_text(
-    image_bytes: bytes, *, prompt: str | None = None, timeout: int | None = None
+    image_bytes: bytes,
+    *,
+    prompt: str | None = None,
+    timeout: int | None = None,
+    max_tokens: int = 96,
 ) -> str:
     """Bounded blind OCR transcription for tiny unreadable name crops via local VLM."""
     if not image_bytes:
@@ -297,7 +301,7 @@ def transcribe_image_text(
             "keep_alive": "5m",
             "options": {
                 "num_ctx": 4096,
-                "num_predict": 96,
+                "num_predict": int(max_tokens),
                 "num_thread": _vision_thread_budget(),
                 "temperature": 0,
             },
@@ -323,7 +327,7 @@ def transcribe_image_text(
             "keep_alive": "5m",
             "options": {
                 "num_ctx": 2048,
-                "num_predict": 96,
+                "num_predict": int(max_tokens),
                 "num_thread": _vision_thread_budget(),
                 "temperature": 0,
             },

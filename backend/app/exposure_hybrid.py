@@ -709,7 +709,7 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                         "score": 100,
                         "page": pg,
                         "quote": q,
-                        "reason": "Blok pelaksana/pengesahan uji ditemukan (Qwen); tanda tangan tetap diperiksa secara visual",
+                        "reason": "Blok pengesahan ditemukan pada dokumen; tanda tangan tetap diperiksa secara visual",
                         "evidence": [{"page": pg, "quote": q}],
                     }
                 )
@@ -733,7 +733,7 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                         "score": comp.get("score"),
                         "page": pg,
                         "quote": q,
-                        "reason": "Terbaca melalui bantuan Qwen dari teks dokumen",
+                        "reason": "Terbaca otomatis dari teks dokumen",
                         "evidence": [{"page": pg, "quote": q}],
                     }
                 )
@@ -746,10 +746,10 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                     from .protection.matching import compare_address
 
                     addr_status, addr_score, addr_note = compare_address(exp, obs)
-                    reason = f"Terbaca melalui bantuan Qwen; {addr_note}"
+                    reason = f"Terbaca otomatis dari teks dokumen; {addr_note}"
                 else:
                     addr_status, addr_score = "REVIEW", None
-                    reason = "Terbaca melalui bantuan Qwen dari teks dokumen"
+                    reason = "Terbaca otomatis dari teks dokumen"
                 row.update(
                     {
                         "observed": obs,
@@ -794,7 +794,7 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                 ):
                     continue
             status, score, note = evaluate_exposure_field(ekey, expected_val, llm_val)
-            reason = note or "Terbaca melalui bantuan Qwen dari teks dokumen"
+            reason = note or "Terbaca otomatis dari teks dokumen"
             if existing is not None:
                 existing.update(
                     {
@@ -899,7 +899,7 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
                 comp.get("status", "REVIEW"),
                 comp.get("score"),
                 pg,
-                "Terbaca melalui bantuan Qwen dari teks dokumen",
+                "Terbaca otomatis dari teks dokumen",
                 doc["id"],
                 q,
             )
@@ -912,10 +912,10 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
                 from .protection.matching import compare_address
 
                 addr_status, addr_score, addr_note = compare_address(exp, obs)
-                reason = f"Terbaca melalui bantuan Qwen; {addr_note}"
+                reason = f"Terbaca otomatis dari teks dokumen; {addr_note}"
             else:
                 addr_status, addr_score = "REVIEW", None
-                reason = "Terbaca melalui bantuan Qwen dari teks dokumen"
+                reason = "Terbaca otomatis dari teks dokumen"
             rows[row_idx] = build_row(
                 row["field"],
                 exp,
@@ -969,7 +969,7 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
                     status,
                     score,
                     pg,
-                    note or "Terbaca melalui bantuan Qwen dari teks dokumen",
+                    note or "Terbaca otomatis dari teks dokumen",
                     doc["id"],
                     q,
                 )
@@ -983,7 +983,7 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
                         status,
                         score,
                         pg,
-                        note or "Terbaca melalui bantuan Qwen dari teks dokumen",
+                        note or "Terbaca otomatis dari teks dokumen",
                         doc["id"],
                         q,
                     )

@@ -178,7 +178,7 @@ export function MatchingPage({
         )}
         {result?.warnings?.length ? (
           <div className="analysis-errors">
-            <strong>Peringatan parser formulir</strong>
+            <strong>Peringatan Analisis Dokumen</strong>
             {result.warnings.map((e, i) => (
               <p key={i}>{e}</p>
             ))}

@@ -22,6 +22,12 @@ from .evidence import _identity_postprocess, _personnel_title, _postprocess_evid
 from .constants import NAMES
 
 
+def _friendly_error(exc: Exception) -> str:
+    if isinstance(exc, TimeoutError):
+        return "Waktu pemrosesan dokumen habis; coba jalankan analisis ulang."
+    return "Dokumen gagal diproses otomatis; periksa berkas atau coba jalankan analisis ulang."
+
+
 def analyze_application(aid, progress):
     """Run independent evidence extractors in parallel; preserve original decisions.
 
@@ -203,7 +209,7 @@ def analyze_application(aid, progress):
                 label_pass_timings = detail.get("pass_timings", [])
                 label_finished = time.perf_counter()
             except Exception as exc:
-                group_failures.append((d, f"{type(exc).__name__}: {str(exc)[:240]}"))
+                group_failures.append((d, _friendly_error(exc)))
         else:
             index, d, group = futures[fut]
             try:
@@ -225,7 +231,7 @@ def analyze_application(aid, progress):
                             "document_id": d["id"],
                             "category": d["category"],
                             "filename": d["filename"],
-                            "error": f"{type(retry_exc).__name__}: {str(retry_exc)[:240]}",
+                            "error": _friendly_error(retry_exc),
                         }
                     )
             except Exception as exc:
@@ -234,7 +240,7 @@ def analyze_application(aid, progress):
                         "document_id": d["id"],
                         "category": d["category"],
                         "filename": d["filename"],
-                        "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                        "error": _friendly_error(exc),
                     }
                 )
         progress(
@@ -303,7 +309,7 @@ def analyze_application(aid, progress):
                     "document_id": label_documents[0]["id"],
                     "category": "label",
                     "filename": " + ".join(d["filename"] for d in label_documents),
-                    "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                    "error": _friendly_error(exc),
                 }
             )
     if label_coordinator is not None:

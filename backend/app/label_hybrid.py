@@ -712,7 +712,7 @@ def extract_label_equipment_llm(
                 output_limit=800,
             )
         except Exception as exc:
-            return recovered, f"Ekstraksi Qwen label belum selesai ({type(exc).__name__})."
+            return recovered, "Pembacaan label belum tuntas; periksa foto/dokumen secara visual."
 
         for rec in records:
             if not isinstance(rec, dict):

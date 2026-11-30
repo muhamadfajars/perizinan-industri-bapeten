@@ -372,9 +372,9 @@ def evaluate(doc: dict, app: dict, ref: dict) -> list[dict]:
                 info = meta.get(ekey) or {}
                 if ekey in llm_used_keys:
                     note = (
-                        (note + " (terbaca Qwen)").strip()
+                        (note + " (terbaca otomatis)").strip()
                         if note
-                        else "Terbaca melalui bantuan Qwen dari dokumen spesifikasi"
+                        else "Terbaca otomatis dari dokumen spesifikasi"
                     )
                 elif not note:
                     note = "Bukti berasal dari dokumen spesifikasi alat"

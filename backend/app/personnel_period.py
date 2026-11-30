@@ -12,7 +12,8 @@ def usage_periods(pages):
     month = r"(?:" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\b"
     endpoint = rf"(?:\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{4}}|(?:\d{{1,2}}\s+)?{month}(?:\s+\d{{4}})?)"
     interval = re.compile(rf"\b{endpoint}\s*(?:s\s*\.?\s*d\s*\.?|[-–—]|sampai|hingga|to|until)\s*{endpoint}", re.I)
-    stop = re.compile(r"divisi|metode|tanggal\s+(?:pelayanan|penerimaan|terbit)|catatan|nomor|nama\s+pekerja", re.I)
+    stop = re.compile(r"metode|tanggal\s+(?:pelayanan|penerimaan|terbit)|catatan|nomor|nama\s+pekerja", re.I)
+    soft_skip = re.compile(r"^\s*divisi\b", re.I)
     other_date_label = re.compile(
         r"tanggal\s+(?:pelayanan|penerimaan|terbit|uji|baca|pembacaan)|berlaku|valid", re.I
     )
@@ -28,6 +29,8 @@ def usage_periods(pages):
             for following in lines[index + 1:index + 5]:
                 if stop.search(following) or USAGE_PERIOD_LABEL.search(following):
                     break
+                if soft_skip.search(following):
+                    continue
                 parts.append(following)
             match = interval.search(" ".join(parts))
             quote_parts = parts

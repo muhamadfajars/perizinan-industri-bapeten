@@ -117,7 +117,12 @@ export function CategoryMultiSelect({
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape') {
+        setOpen(false);
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        setOpen(false);
+      }
     };
     const onViewportChange = (event: Event) => {
       if (
@@ -130,12 +135,12 @@ export function CategoryMultiSelect({
       updatePosition();
     };
     document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);
     };
@@ -250,7 +255,7 @@ export function CategoryMultiSelect({
             }}
           >
             <div className="category-multiselect-hint">
-              Dapat memilih lebih dari 1 kategori untuk dokumen gabungan.
+              Dapat memilih lebih dari 1 kategori jika 1 berkas memuat beberapa jenis dokumen.
             </div>
             <div className="category-multiselect-list">
               {CATEGORIES.map((c) => {

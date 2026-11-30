@@ -135,6 +135,28 @@ class PersonnelPolicyTests(unittest.TestCase):
         self.assertEqual(period["status"], "INFO")
         self.assertEqual(period["detail"]["pages"], [1, 2])
 
+    def test_dose_usage_period_skips_intervening_divisi_line(self):
+        parsed = {
+            "document_type": "DOSE",
+            "pages": [
+                {
+                    "page": 1,
+                    "native_text": "LAPORAN HASIL UJI ZERO CHECK\nPeriode pemakaian :\nDivisi : -\nOktober - Desember 2026\nNama Pekerja Radiasi",
+                }
+            ],
+        }
+        doc = {"id": "doc_dose_div", "filename": "zc.pdf", "subtype": "Evaluasi Dosis / Zero Check"}
+        rows = conditional_rows(
+            parsed,
+            [],
+            {"personnel": [{"nama": "Fani Priyo Kurniawan", "keahlian": "Operator"}]},
+            doc,
+            today=date(2026, 11, 30),
+        )
+        period = next(r for r in rows if r["field"] == "Periode Pemakaian")
+        self.assertEqual(period["observed"], "Oktober - Desember 2026")
+        self.assertEqual(period["status"], "INFO")
+
     def test_name_without_actual_source_cannot_match_or_group(self):
         rows = self.evaluate("Sertifikat milik orang lain")
         self.assertEqual(rows[0]["status"], "REVIEW")
@@ -179,6 +201,9 @@ class PersonnelPolicyTests(unittest.TestCase):
         approval = next(r for r in rows if r["field"] == "Pengesahan")
         self.assertEqual(approval["status"], "INFO")
         self.assertEqual(approval["detail"]["pages"], [3])
+
+        rows_without_approval = self.evaluate("Budi Santoso", kind="ASSIGNMENT")
+        self.assertFalse(any(r["field"] == "Pengesahan" for r in rows_without_approval))
 
     def test_grouping_keeps_file_ids_and_does_not_link_ambiguous_owner(self):
         rows = self.evaluate("Budi Santoso")

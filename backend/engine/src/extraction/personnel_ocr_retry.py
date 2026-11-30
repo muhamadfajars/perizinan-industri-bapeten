@@ -17,6 +17,11 @@ _DOSE_REPORT_RE = re.compile(
     r"(?i)\b(?:hp\s*\(\s*(?:10|0[.,]07|3)\s*\)|evaluasi\s+dosis|pemantauan\s+dosis|"
     r"pembacaan\s+dosis|laporan\s+dosis|zero\s+ch?ec?k|no\.?\s*lencana|dosis\s+ekuivalen)\b"
 )
+_DOSE_HEADER_RE = re.compile(
+    r"(?i)\b(?:nama\s+pekerja(?:\s+radiasi)?|kurva\s+kalibrasi|dosis\s+efektif|"
+    r"hp\s*\(\s*10\s*\)|no\.?\s*lencana)\b"
+)
+_DOSE_PERIOD_HINT_RE = re.compile(r"(?i)(?:periode|pemakaian|pemantauan|makaian|akaian)")
 _CERT_ANCHOR_RE = re.compile(
     r"(?i)certify\s+that|menyatakan\s+bahwa|menerangkan\s+bahwa|diberikan\s+kepada|"
     r"awarded\s+to|presented\s+to|granted\s+to|conferred\s+(?:upon|to)"
@@ -148,7 +153,7 @@ def _is_valid_recipient_text(value: str) -> str | None:
         return None
     if sum(ch.isalpha() for ch in cleaned) < 3:
         return None
-    if re.search(r"[\d:|]", cleaned):
+    if re.search(r"[\d:|]|[^\x00-\x7F]", cleaned):
         return None
     if _INVALID_RECIPIENT_PATTERNS.search(cleaned):
         return None
@@ -229,7 +234,7 @@ def _classical_ocr_crop(crop: np.ndarray) -> str | None:
     return None
 
 
-def _transcribe_with_vlm(image_bytes: bytes) -> str:
+def _transcribe_with_vlm(image_bytes: bytes, *, max_tokens: int | None = None) -> str:
     try:
         from app.protection.llm import transcribe_image_text
     except ImportError:
@@ -237,6 +242,8 @@ def _transcribe_with_vlm(image_bytes: bytes) -> str:
         if backend_dir not in sys.path:
             sys.path.insert(0, backend_dir)
         from app.protection.llm import transcribe_image_text
+    if max_tokens is not None:
+        return transcribe_image_text(image_bytes, max_tokens=max_tokens)
     return transcribe_image_text(image_bytes)
 
 
@@ -271,6 +278,108 @@ def _vlm_transcribe_crop(crop: np.ndarray) -> str | None:
         _LOGGER.debug("VLM recipient transcription fallback failed: %s", type(exc).__name__)
         return None
     return _is_valid_recipient_text(raw)
+
+
+def _vlm_transcribe_line_crop(crop: np.ndarray, *, max_w: float = 1024.0, max_h: float = 240.0) -> str | None:
+    """Bounded blind Vision LLM transcription for a wide shaded table/period strip."""
+    if crop is None or crop.size == 0:
+        return None
+    padded = cv2.copyMakeBorder(
+        crop,
+        10,
+        10,
+        10,
+        10,
+        cv2.BORDER_CONSTANT,
+        value=(255, 255, 255) if crop.ndim == 3 else 255,
+    )
+    h, w = padded.shape[:2]
+    scale = min(1.0, max_w / float(w), max_h / float(h))
+    if scale < 1.0:
+        padded = cv2.resize(
+            padded,
+            (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    ok, buf = cv2.imencode(".png", padded)
+    if not ok:
+        return None
+    try:
+        raw = _transcribe_with_vlm(bytes(buf), max_tokens=224)
+    except Exception as exc:
+        _LOGGER.debug("VLM strip transcription fallback failed: %s", type(exc).__name__)
+        return None
+    cleaned = "\n".join(" ".join(line.split()) for line in str(raw or "").splitlines() if line.strip())
+    return cleaned or None
+
+
+def _retry_dose_period(image: np.ndarray, records: list[dict]):
+    """Recover shaded/garbled usage-period strip on scanned DOSE reports via bounded VLM retry."""
+    try:
+        from app.personnel_period import usage_periods
+    except ImportError:
+        backend_dir = str(Path(__file__).resolve().parents[3])
+        if backend_dir not in sys.path:
+            sys.path.insert(0, backend_dir)
+        from app.personnel_period import usage_periods
+
+    if usage_periods([{"page": 1, "ocr": records, "native_text": ""}]):
+        return records, False
+
+    img_h, img_w = image.shape[:2]
+    header_boxes = [
+        (r, _box_bounds(r.get("box")))
+        for r in records
+        if len(str(r.get("text", "")).strip()) <= 45
+        and _DOSE_HEADER_RE.search(str(r.get("text", "")))
+        and _box_bounds(r.get("box"))
+    ]
+    if not header_boxes:
+        return records, False
+
+    min_hy1 = min(b[1] for _, b in header_boxes)
+    top_headers = [(r, b) for r, b in header_boxes if b[1] <= min_hy1 + int(round(img_h * 0.08))]
+    header_rec, (_, _, _, hy2) = max(top_headers, key=lambda item: item[1][3])
+    hint_boxes = [
+        (r, _box_bounds(r.get("box")))
+        for r in records
+        if _DOSE_PERIOD_HINT_RE.search(str(r.get("text", "")))
+        and _box_bounds(r.get("box")) is not None
+        and (hy2 - 20) <= _box_bounds(r.get("box"))[1] <= (hy2 + int(img_h * 0.16))
+    ]
+    left = int(round(img_w * 0.05))
+    right = int(round(img_w * 0.95))
+    if hint_boxes:
+        top = max(0, min(b[1] for _, b in hint_boxes) - max(6, int(round(img_h * 0.008))))
+        bottom = min(img_h, max(b[3] for _, b in hint_boxes) + max(8, int(round(img_h * 0.012))))
+    else:
+        top = max(0, hy2 - 4)
+        bottom = min(img_h, hy2 + int(round(img_h * 0.065)))
+    if bottom <= top + 8 or right <= left + 40:
+        return records, False
+
+    crop = image[top:bottom, left:right]
+    if not _has_ink(crop):
+        return records, False
+
+    vlm_text = _vlm_transcribe_line_crop(crop)
+    if not vlm_text:
+        return records, False
+    if not usage_periods([{"page": 1, "ocr": [], "native_text": vlm_text}]):
+        return records, False
+
+    return (
+        _replace_with_recovered(
+            records,
+            header_rec,
+            [],
+            (left, top, right, bottom),
+            vlm_text,
+            "vlm-dose-period-retry",
+            0.92,
+        ),
+        False,
+    )
 
 
 def _records_inside_box(records: list[dict], box: tuple[int, int, int, int]) -> list[dict]:
@@ -312,8 +421,8 @@ def _find_certificate_gap(image: np.ndarray, records: list[dict]):
         if not 15 < bottom - top < img_h * 0.35:
             continue
         pad_x = int(round(img_w * 0.05))
-        left = max(0, min(ax1, ex1) - pad_x)
-        right = min(img_w, max(ax2, ex2) + pad_x)
+        left = max(0, min(ax1, ex1, int(round(img_w * 0.08))) - pad_x)
+        right = min(img_w, max(ax2, ex2, int(round(img_w * 0.92))) + pad_x)
         if right <= left:
             continue
         existing = _records_inside_box(records, (left, top, right, bottom))
@@ -435,7 +544,7 @@ def retry_recipient(image, records):
     if image is None or not getattr(image, "size", 0) or not records:
         return records, False
     if _is_dose_report(records):
-        return records, False
+        return _retry_dose_period(image, records)
 
     candidate = _find_certificate_gap(image, records)
     if candidate is not None:
@@ -455,8 +564,13 @@ def retry_recipient(image, records):
     if not crop.size:
         return records, False
 
+    existing_texts = {
+        " ".join(str(r.get("text", "")).split()).casefold()
+        for r in existing
+        if str(r.get("text", "")).strip()
+    }
     value = _classical_ocr_crop(crop)
-    if value:
+    if value and value.casefold() not in existing_texts:
         return (
             _replace_with_recovered(
                 records, anchor, existing, box, value, "tesseract-recipient-retry", None

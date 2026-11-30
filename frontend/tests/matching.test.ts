@@ -177,11 +177,20 @@ test('isPersonnelInformation separates comparison fields from supporting informa
     score: null,
     status: 'INFO',
   };
+  const trainingRow: MatchRow = {
+    id: '5',
+    field: 'Informasi Pelatihan',
+    expected: 'Operator',
+    observed: 'Has Participated a Training Rigaku EDXRF NEX QC+',
+    score: null,
+    status: 'REVIEW',
+  };
 
   assert.equal(isPersonnelInformation(nameRow), false);
   assert.equal(isPersonnelInformation(roleRow), false);
   assert.equal(isPersonnelInformation(expiryRow), true);
   assert.equal(isPersonnelInformation(approvalRow), true);
+  assert.equal(isPersonnelInformation(trainingRow), true);
 });
 
 test('matchingSectionTitle returns proper personnel title with and without person name', () => {
