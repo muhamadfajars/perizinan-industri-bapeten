@@ -201,10 +201,10 @@ def evaluate_exposure_field(field_key: str, expected: str, observed: str):
         trimmed = _trim_model_spec(exp, obs)
         if trimmed:
             return ("MATCH", 100.0, f"Spesifikasi kelistrikan {trimmed[1]} dipisahkan dari kode tipe.")
-        # Equal-length 0/O or 1/I/l ambiguity -> REVIEW.
-        trans = str.maketrans({"o": "0", "i": "1", "l": "1"})
+        # Equal-length 0/O, 1/I/l, S/5, Z/2, B/8 ambiguity -> REVIEW.
+        trans = str.maketrans({"o": "0", "i": "1", "l": "1", "s": "5", "z": "2", "b": "8"})
         if len(exp_norm) == len(obs_norm) and exp_norm.translate(trans) == obs_norm.translate(trans):
-            return ("REVIEW", seq_score, "Potensi perbedaan karakter OCR (0/O, 1/I); periksa model.")
+            return ("REVIEW", seq_score, "Potensi perbedaan karakter OCR; periksa model.")
         if is_token_subset_model(exp, obs):
             return (
                 "REVIEW",
@@ -691,7 +691,10 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
         doc["_observed_pages"] = [(p["page"], p.get("text") or "") for p in pages]
     records, warning = extract_exposure_llm(pages, needed, equipments)
     if not records:
-        return raw, warning
+        from .equipment_ocr_retry import retry_handwritten_equipment_rows
+
+        raw_rows = retry_handwritten_equipment_rows(doc, path, equipments, raw_rows)
+        return {**raw, "rows": raw_rows}, warning
 
     eq_idx, chosen = _choose_record_and_form_idx(records, equipments)
 
@@ -830,6 +833,11 @@ def enrich_exposure_rows(doc: dict, app: dict, path: str, raw: dict) -> tuple[di
                 )
                 raw_rows.insert(signoff_idx, new_row)
 
+    from .equipment_ocr_retry import retry_handwritten_equipment_rows
+
+    raw_rows = retry_handwritten_equipment_rows(
+        doc, path, equipments, raw_rows, eq_idx=eq_idx if chosen else 0
+    )
     return {**raw, "rows": raw_rows}, warning
 
 
@@ -870,10 +878,22 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
         doc["_observed_pages"] = [(p["page"], p.get("text") or "") for p in pages]
     records, warning = extract_exposure_llm(pages, needed, equipments)
     if not records:
+        from .analysis.constants import FIELDS as DISPLAY_FIELDS
+        from .equipment_ocr_retry import retry_handwritten_equipment_rows
+
+        rows = retry_handwritten_equipment_rows(
+            doc, path, equipments, rows, display_labels=DISPLAY_FIELDS
+        )
         return rows, warning
 
     eq_idx, chosen = _choose_record_and_form_idx(records, equipments)
     if not chosen:
+        from .analysis.constants import FIELDS as DISPLAY_FIELDS
+        from .equipment_ocr_retry import retry_handwritten_equipment_rows
+
+        rows = retry_handwritten_equipment_rows(
+            doc, path, equipments, rows, display_labels=DISPLAY_FIELDS
+        )
         return rows, warning
 
     from .analysis.rows import _row as build_row
@@ -989,5 +1009,11 @@ def enrich_functional_rows(doc: dict, app: dict, path: str, rows: list[dict]) ->
                     )
                 )
 
+    from .analysis.constants import FIELDS as DISPLAY_FIELDS
+    from .equipment_ocr_retry import retry_handwritten_equipment_rows
+
+    rows = retry_handwritten_equipment_rows(
+        doc, path, equipments, rows, display_labels=DISPLAY_FIELDS, eq_idx=eq_idx
+    )
     return rows, warning
 

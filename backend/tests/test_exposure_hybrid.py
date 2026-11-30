@@ -735,6 +735,69 @@ class ExposureHybridTests(unittest.TestCase):
             self.assertIsNotNone(rows[0]["score"])
             self.assertGreater(rows[0]["score"], 80.0)
 
+    def test_handwritten_equipment_vlm_retry_skips_penguji_and_recovers_unit_serial_and_model(self):
+        import numpy as np
+        from app.equipment_ocr_retry import retry_handwritten_equipment_rows
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf_path = Path(tmp) / "handwritten_xrf.pdf"
+            _make_pdf(pdf_path, ["Laporan Uji"])
+            img = np.full((1000, 800, 3), 255, dtype=np.uint8)
+            img[250:275, 420:650] = 20
+            img[550:575, 420:650] = 20
+            img[620:645, 420:650] = 20
+
+            ocr_records = [
+                {"text": "Identitas Penguji", "box": [120, 180, 380, 210], "confidence": 0.98},
+                {"text": "Nomor Seri", "box": [120, 250, 280, 275], "confidence": 0.98},
+                {"text": "Identitas Peralatan", "box": [120, 480, 380, 510], "confidence": 0.98},
+                {"text": "Tipe/Model", "box": [120, 550, 280, 575], "confidence": 0.98},
+                {"text": "Nomor Seri", "box": [120, 620, 280, 645], "confidence": 0.98},
+            ]
+            equipments = [
+                {"merk_unit": "LANScientific", "tipe_unit": "TrueX G5", "nomor_seri_unit": "1536367"}
+            ]
+            rows = [
+                {
+                    "id": "r1",
+                    "field": "Alat 1: Tipe unit",
+                    "expected": "TrueX G5",
+                    "observed": "TrueX GS",
+                    "status": "REVIEW",
+                    "score": 85.7,
+                },
+                {
+                    "id": "r2",
+                    "field": "Alat 1: No. seri unit",
+                    "expected": "1536367",
+                    "observed": "iS143 by",
+                    "status": "MISMATCH",
+                    "score": 28.6,
+                },
+            ]
+            with (
+                patch("app.equipment_ocr_retry._load_scanned_page_images", return_value=[(1, img)]),
+                patch("src.extraction.label_ocr.extract_ocr", return_value=ocr_records),
+                patch(
+                    "app.equipment_ocr_retry._vlm_transcribe_line_crop",
+                    side_effect=["TrueX G5", "1536367"],
+                ) as vlm_mock,
+            ):
+                updated = retry_handwritten_equipment_rows(
+                    {"id": "doc-hw"}, str(pdf_path), equipments, rows
+                )
+            self.assertEqual(vlm_mock.call_count, 2)
+            by_field = {r["field"]: r for r in updated}
+            self.assertEqual(by_field["Alat 1: Tipe unit"]["observed"], "TrueX G5")
+            self.assertEqual(by_field["Alat 1: Tipe unit"]["status"], "MATCH")
+            self.assertEqual(by_field["Alat 1: No. seri unit"]["observed"], "1536367")
+            self.assertEqual(by_field["Alat 1: No. seri unit"]["status"], "MATCH")
+
+            # When all target fields already MATCH, no VLM/page rendering happens.
+            with patch("app.equipment_ocr_retry._load_scanned_page_images") as load_mock:
+                retry_handwritten_equipment_rows({"id": "doc-hw"}, str(pdf_path), equipments, updated)
+            load_mock.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
