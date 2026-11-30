@@ -193,7 +193,7 @@ def shutdown():
         _cancel_idle_timer_locked()
         p, POOL = POOL, None
     if p is not None:
-        # Preserve existing fast exit behavior; patch v062 stops the process group.
+        # Preserve existing fast exit behavior; stop_bapeten_fullstack.sh stops the process group.
         p.shutdown(wait=False, cancel_futures=True)
 
 
